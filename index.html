@@ -5,7 +5,21 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>做T战法 · 无我之境 | 实时 B/S 信号站</title>
 <script async src="https://cdn.jsdelivr.net/npm/@tencent-ai/workbuddy-analytics@latest/lib/analytics.global.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js"></script>
+<!-- 图表库改为异步加载：CDN 慢/不可达时不再阻塞整页解析（此前 <script> 阻塞会让池子区长时间空白、按钮报 is not defined） -->
+<script async src="https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js" onload="window.__echartsCb&&window.__echartsCb(true)" onerror="window.__echartsCb&&window.__echartsCb(false)"></script>
+<script>
+/* 主脚本尚未执行完（3MB 内嵌数据解析中）时，工具栏按钮先给出加载提示，而不是抛 ReferenceError */
+(function(){
+  ['toggleZT','setSort','setPoolCount','setCustomSort','setCustomCount','doSearch','clearCustom','refreshCustom','syncAllData'].forEach(function(f){
+    if (typeof window[f] !== 'function'){
+      window[f] = function(){
+        var g = document.getElementById('grid');
+        if (g) g.innerHTML = '<div class="empty">数据加载中，请稍候…（页面单文件内嵌全量行情，首次打开需等待下载完成）</div>';
+      };
+    }
+  });
+})();
+</script>
 <style>
   :root{
     --bg:#f3f5f8; --card:#ffffff; --ink:#141a24; --muted:#6b7280; --line:#e5e8ee;
@@ -404,7 +418,7 @@
     </div>
     <div class="statbar" id="statbar"></div>
     <div class="closenote" id="closeNote" style="display:none"></div>
-    <div class="grid" id="grid"></div>
+    <div class="grid" id="grid"><div class="empty">数据加载中…（单文件内嵌全量行情，页面下载完成后自动渲染池子）</div></div>
 
     <!-- 分区二：我的自选（搜索加入，与池子隔开，默认按自选时间从晚到早，最后搜索的在最上面） -->
     <div class="zone-head custom-zone" id="customZone" style="display:none">
@@ -491,6 +505,14 @@ let sortDir = 'desc';   // 池子排序方向：desc=从高到低 ↓，asc=从�
 let customN = 4;        // 我的自选显示数量：默认前 4 只，可选 4/10/20/全部(0)，避免列表过长
 let ztOnly = false;     // 池子筛选「最近10日涨停」：为 true 时池子只显示最近 10 个交易日内出现过涨停的个股（纯前端过滤）
 const ZT_DAYS = 10;     // 与 work/build_site.py 的 LIMIT_UP_DAYS 保持一致
+let echartsReady = typeof echarts !== 'undefined';   // 图表库（异步加载）是否已就绪
+/* 图表库加载完成回调：就绪后重绘当前标的；失败则保留池子/评分，只提示图表不可用 */
+window.__echartsCb = (ok) => {
+  echartsReady = !!ok;
+  if (!ok) return;
+  if (chart){ try { chart.dispose(); } catch (e) {} chart = null; }
+  if (DATA && DATA.stocks && DATA.stocks[cur]) select(cur);
+};
 
 const fmt = (x, n = 2) => (x === null || x === undefined || isNaN(x)) ? '—' : Number(x).toFixed(n);
 const pct = (x) => (x > 0 ? '+' : '') + fmt(x) + '%';
@@ -850,6 +872,11 @@ function draw(){
   const s = DATA.stocks[cur];
   const chartEl = document.getElementById('chart');
   chartEl.style.height = (tab === 'd') ? '760px' : '600px';
+  if (typeof echarts === 'undefined'){   // 图表库未就绪：先提示，加载完成后由 __echartsCb 自动重绘
+    chartEl.innerHTML = '<div class="noData">图表库（ECharts）加载中或不可用：池子、评分与筛选不受影响。</div>';
+    return;
+  }
+  if (!chart && chartEl.firstChild) chartEl.innerHTML = '';
   if (!chart) chart = echarts.init(chartEl);
   else chart.resize();
   cursorIdx = -1;
@@ -942,7 +969,7 @@ function closeModal(){
   const el = document.getElementById('modal');
   if (!el) return;
   const c = el.querySelector('#dayChart');
-  const ins = c && echarts.getInstanceByDom(c);
+  const ins = (typeof echarts !== 'undefined') && c && echarts.getInstanceByDom(c);
   if (ins) ins.dispose();
   el.style.display = 'none';
   restoreDayTip();
@@ -952,7 +979,7 @@ function showModal(title, html){
   hideDayTip(); // 任何弹窗打开都先彻底隐藏日K十字光标信息框，避免遮挡
   const body = document.getElementById('mBody');
   const old = body.querySelector('#dayChart');
-  const ins = old && echarts.getInstanceByDom(old);
+  const ins = (typeof echarts !== 'undefined') && old && echarts.getInstanceByDom(old);
   if (ins) ins.dispose();
   document.getElementById('mTitle').textContent = title;
   body.innerHTML = html;
@@ -1102,6 +1129,7 @@ function renderDayChart(r, full){
   el.innerHTML = '';
   const prices = r.price_line || [];
   if (prices.length < 31){ el.innerHTML = '<div class="noData">暂无该日真实分时数据</div>'; return; }
+  if (typeof echarts === 'undefined'){ el.innerHTML = '<div class="noData">图表库（ECharts）加载中或不可用，暂无法绘制该日分时。</div>'; return; }
   const mc = macdJS(prices);
   const times0 = r.times || [];
   // 仅绘制带真实分钟时刻（HH:MM）的分时买卖信号；日K回测信号只有日期、无分时时刻，
